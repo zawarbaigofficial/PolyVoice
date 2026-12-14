@@ -25,7 +25,7 @@ If you want ready-to-install Android APKs and Windows executables without instal
 ### Option B: Build Yourself on Your Computer
 
 #### Prerequisites
-1. Install **Git** and **Flutter SDK** (`>= 3.24.0`, Dart `>= 3.5.0`):
+1. Install **Git** and **Flutter SDK** (`>= 3.47.0`, tested with `3.50.3`, Dart `>= 3.5.0`):
    - Verify with: `flutter doctor`
 2. **If building for Android:**
    - Install **Android Studio** (or Android Command-line Tools).

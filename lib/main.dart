@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/translation_models.dart';
@@ -94,11 +93,7 @@ class _PolyVoiceGlassAppState extends State<PolyVoiceGlassApp> {
       title: 'PolyVoice Glass',
       debugShowCheckedModeBanner: false,
       theme: PolyVoiceTheme.buildTheme(),
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [
         Locale('en'),
         Locale('ur'),

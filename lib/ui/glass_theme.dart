@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class PolyVoiceTheme {
   static const Color deepNight = Color(0xFF0A101E);
