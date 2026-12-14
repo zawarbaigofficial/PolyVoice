@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../models/translation_models.dart';
-import '../../services/m2m100_onnx_service.dart';
-import '../../services/model_download_service.dart';
-import '../../services/voice_io_service.dart';
-import '../glass_theme.dart';
+import '../models/translation_models.dart';
+import '../services/m2m100_onnx_service.dart';
+import '../services/model_download_service.dart';
+import '../services/voice_io_service.dart';
+import 'glass_theme.dart';
 import 'widgets/glass_card.dart';
 import 'widgets/language_selector_bar.dart';
 import 'widgets/mic_control_button.dart';

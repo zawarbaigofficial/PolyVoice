@@ -385,7 +385,7 @@ class ModelDownloadService extends ChangeNotifier {
         contentLength > 0 ? existingBytes + contentLength : 0;
 
     // Extract SHA-256 from Hugging Face `x-linked-etag` when no explicit hash is set.
-    String? effectiveExpectedSha = expectedSha;
+    String? effectiveExpectedSha = expectedSha256;
     if (effectiveExpectedSha == null || effectiveExpectedSha.isEmpty) {
       final linkedEtag = response.headers['x-linked-etag'] ??
           response.headers['etag'] ??

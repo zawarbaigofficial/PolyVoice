@@ -286,14 +286,14 @@ class VoiceIoService extends ChangeNotifier {
 
     try {
       await _stt.listen(
-        localeId: support.sttLocaleId,
         listenOptions: SpeechListenOptions(
+          localeId: support.sttLocaleId,
           partialResults: true,
           listenMode: ListenMode.dictation,
           cancelOnError: true,
+          pauseFor: const Duration(seconds: 2),
+          listenFor: const Duration(seconds: 45),
         ),
-        pauseFor: const Duration(seconds: 2),
-        listenFor: const Duration(seconds: 45),
         onResult: _handleSttResult,
         onSoundLevelChange: (level) {
           // Normalize platform dB range (-2..10 or 0..60) cleanly into 0..1.

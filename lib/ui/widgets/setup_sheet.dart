@@ -379,7 +379,7 @@ class _SetupSheetState extends State<SetupSheet> {
             ),
           ),
           children: [
-            _DiagRow(
+            const _DiagRow(
               label: 'Runtime',
               value: 'M2M100-418M INT8 ONNX (Isolate Worker)',
             ),
