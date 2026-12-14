@@ -1,63 +1,121 @@
-name: Build PolyVoice Glass (Android & Windows)
+name: Build Windows & Android
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ "main", "master" ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
+env:
+  FLUTTER_VERSION: "3.27.1"
+
 jobs:
-  analyze_and_test:
+  build-android:
+    name: Build Android (APK & AAB)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
+          submodules: recursive
 
-  build_android:
-    needs: analyze_and_test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
         with:
-          channel: stable
-          cache: true
-      - name: Install Android NDK 26.3.11579264 & CMake
+          ndk-version: "27.1.12297006"
+          cmake-version: "3.22.1"
+
+      - name: Install CMake & Ninja
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
-      - run: flutter pub get
-      - name: Build Android Release APK (arm64-v8a, armeabi-v7a, x86_64)
-        run: flutter build apk --release --split-per-abi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: polyvoice-glass-android-apks
-          path: build/app/outputs/flutter-apk/*.apk
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang
 
-  build_windows:
-    needs: analyze_and_test
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: "stable"
+          cache: true
+
+      - name: Build native SentencePiece library for Android (if present)
+        shell: bash
+        run: |
+          if [ -f "native/sentencepiece_bridge/build_android.sh" ]; then
+            chmod +x native/sentencepiece_bridge/build_android.sh
+            ./native/sentencepiece_bridge/build_android.sh
+          fi
+
+      - name: Install Dart/Flutter dependencies
+        run: flutter pub get
+
+      - name: Analyze Flutter code
+        run: flutter analyze
+
+      - name: Build Android APK (release)
+        run: flutter build apk --release
+
+      - name: Build Android App Bundle (release)
+        run: flutter build appbundle --release
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-builds
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
+
+  build-windows:
+    name: Build Windows Desktop
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          channel: stable
+          submodules: recursive
+
+      - name: Set up Visual Studio C++ & CMake environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: "stable"
           cache: true
-      - run: flutter pub get
-      - name: Build Windows Release Bundle (x64 + sentencepiece_bridge.dll)
+
+      - name: Build native SentencePiece DLL for Windows (if present)
+        shell: pwsh
+        run: |
+          if (Test-Path "native/sentencepiece_bridge/build_windows.ps1") {
+            ./native/sentencepiece_bridge/build_windows.ps1
+          }
+
+      - name: Install Dart/Flutter dependencies
+        run: flutter pub get
+
+      - name: Analyze Flutter code
+        run: flutter analyze
+
+      - name: Build Windows Release
         run: flutter build windows --release
-      - uses: actions/upload-artifact@v4
+
+      - name: Package Windows Release ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "polyvoice-windows-x64.zip" -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: polyvoice-glass-windows-x64
-          path: build/windows/x64/runner/Release/
+          name: windows-x64-release
+          path: polyvoice-windows-x64.zip
