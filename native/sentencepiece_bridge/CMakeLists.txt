@@ -27,7 +27,12 @@ FetchContent_Declare(
   GIT_TAG v0.2.0
   GIT_SHALLOW TRUE
 )
+
+# Skip sentencepiece's own install() rules so `cmake --install` / INSTALL.vcxproj
+# never attempts to write into Program Files or pollute the app bundle.
+set(CMAKE_SKIP_INSTALL_RULES TRUE)
 FetchContent_MakeAvailable(sentencepiece)
+set(CMAKE_SKIP_INSTALL_RULES FALSE)
 
 add_library(sentencepiece_bridge SHARED
   sentencepiece_bridge.cpp
