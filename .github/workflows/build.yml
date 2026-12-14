@@ -1,0 +1,63 @@
+name: Build PolyVoice Glass (Android & Windows)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  analyze_and_test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build_android:
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Android NDK 26.3.11579264 & CMake
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+      - run: flutter pub get
+      - name: Build Android Release APK (arm64-v8a, armeabi-v7a, x86_64)
+        run: flutter build apk --release --split-per-abi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polyvoice-glass-android-apks
+          path: build/app/outputs/flutter-apk/*.apk
+
+  build_windows:
+    needs: analyze_and_test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build Windows Release Bundle (x64 + sentencepiece_bridge.dll)
+        run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polyvoice-glass-windows-x64
+          path: build/windows/x64/runner/Release/

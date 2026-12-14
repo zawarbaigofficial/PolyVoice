@@ -1,0 +1,6 @@
+{
+  "name": "PolyVoice Glass",
+  "description": "Offline-capable cross-platform Flutter voice and text translator for English, Urdu, Uzbek, and Russian powered by quantized ONNX M2M100 and SentencePiece.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}
