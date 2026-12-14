@@ -80,7 +80,8 @@ endif()
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
-  COMPONENT Runtime)
+  COMPONENT Runtime
+  OPTIONAL)
 
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")
 install(CODE "
