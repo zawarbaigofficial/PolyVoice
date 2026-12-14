@@ -4,6 +4,7 @@ project(polyvoice_glass LANGUAGES CXX)
 set(BINARY_NAME "polyvoice_glass")
 
 cmake_policy(VERSION 3.14...3.25)
+set(CMAKE_POLICY_VERSION_MINIMUM "3.5" CACHE STRING "" FORCE)
 
 get_property(IS_MULTICONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(IS_MULTICONFIG)
@@ -23,6 +24,12 @@ set(CMAKE_SHARED_LINKER_FLAGS_PROFILE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE}")
 set(CMAKE_C_FLAGS_PROFILE "${CMAKE_C_FLAGS_RELEASE}")
 set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 
+# Build native SentencePiece FFI bridge DLL before enabling -DUNICODE/-D_UNICODE on the runner.
+add_subdirectory(
+  "${CMAKE_CURRENT_SOURCE_DIR}/../native/sentencepiece_bridge"
+  "${CMAKE_CURRENT_BINARY_DIR}/sentencepiece_bridge"
+)
+
 add_definitions(-DUNICODE -D_UNICODE)
 
 function(APPLY_STANDARD_SETTINGS TARGET)
@@ -35,12 +42,6 @@ endfunction()
 
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
-
-# Build native SentencePiece FFI bridge DLL alongside the Windows runner.
-add_subdirectory(
-  "${CMAKE_CURRENT_SOURCE_DIR}/../native/sentencepiece_bridge"
-  "${CMAKE_CURRENT_BINARY_DIR}/sentencepiece_bridge"
-)
 
 add_subdirectory("runner")
 

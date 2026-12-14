@@ -9,6 +9,7 @@ on:
 
 env:
   FLUTTER_VERSION: "3.50.3"
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
   build-windows:
