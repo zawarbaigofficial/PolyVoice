@@ -40,7 +40,7 @@ jobs:
         run: flutter analyze
 
       - name: Build Windows Release
-        run: flutter build windows --release
+        run: flutter build windows --release --verbose
 
       - name: Package Windows Release ZIP
         shell: pwsh
