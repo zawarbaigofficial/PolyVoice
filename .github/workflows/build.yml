@@ -7,6 +7,10 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  issues: write
+
 env:
   FLUTTER_VERSION: "3.50.3"
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
@@ -38,7 +42,23 @@ jobs:
         run: flutter analyze
 
       - name: Build Windows Release
-        run: flutter build windows --release
+        shell: pwsh
+        run: |
+          flutter build windows --release --verbose 2>&1 | Tee-Object -FilePath windows-build.log
+          exit $LASTEXITCODE
+
+      - name: Publish Windows build log on failure
+        if: failure()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (Test-Path windows-build.log) {
+            $lines = Get-Content windows-build.log
+            $tail = $lines | Select-Object -Last 1200
+            $tail | Out-File -Encoding utf8 "$env:RUNNER_TEMP\issue.md"
+            gh issue create --title "CI debug log: windows run ${{ github.run_number }}" --body-file "$env:RUNNER_TEMP\issue.md" --repo ${{ github.repository }}
+          }
 
       - name: Package Windows Release ZIP
         shell: pwsh
@@ -81,7 +101,19 @@ jobs:
           "$SDKMANAGER" "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
 
       - name: Build Android Release APK
-        run: flutter build apk --release
+        run: |
+          set -o pipefail
+          flutter build apk --release --verbose 2>&1 | tee android-build.log
+
+      - name: Publish Android build log on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f android-build.log ]; then
+            tail -c 60000 android-build.log > "$RUNNER_TEMP/issue.md"
+            gh issue create --title "CI debug log: android run ${{ github.run_number }}" --body-file "$RUNNER_TEMP/issue.md" --repo ${{ github.repository }}
+          fi
 
       - name: Prepare APK artifact
         run: cp build/app/outputs/flutter-apk/app-release.apk polyvoice-android.apk
