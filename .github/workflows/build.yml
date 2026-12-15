@@ -1,4 +1,4 @@
-name: Build Windows App
+name: Build PolyVoice Glass (Windows & Android)
 
 on:
   push:
@@ -18,8 +18,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Set up Visual Studio C++ & CMake environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -40,7 +38,7 @@ jobs:
         run: flutter analyze
 
       - name: Build Windows Release
-        run: flutter build windows --release --verbose
+        run: flutter build windows --release
 
       - name: Package Windows Release ZIP
         shell: pwsh
@@ -50,5 +48,46 @@ jobs:
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: windows-x64-release
+          name: polyvoice-windows-x64
           path: polyvoice-windows-x64.zip
+
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: "stable"
+          cache: true
+
+      - name: Install Dart/Flutter dependencies
+        run: flutter pub get
+
+      - name: Install Android NDK and CMake
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
+
+      - name: Build Android Release APK
+        run: flutter build apk --release
+
+      - name: Prepare APK artifact
+        run: cp build/app/outputs/flutter-apk/app-release.apk polyvoice-android.apk
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: polyvoice-android-apk
+          path: polyvoice-android.apk
