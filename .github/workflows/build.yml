@@ -91,6 +91,20 @@ jobs:
           channel: "stable"
           cache: true
 
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/init.gradle <<'EOF'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+              }
+          }
+          EOF
+
       - name: Install Dart/Flutter dependencies
         run: flutter pub get
 
@@ -103,7 +117,7 @@ jobs:
       - name: Build Android Release APK
         run: |
           set -o pipefail
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             echo "Android build attempt $attempt"
             if flutter build apk --release --verbose 2>&1 | tee android-build.log; then
               exit 0
@@ -111,7 +125,7 @@ jobs:
             if ! grep -qE "429|Too Many Requests|Could not (GET|resolve|download)|network" android-build.log; then
               exit 1
             fi
-            sleep 20
+            sleep 45
           done
           exit 1
 
