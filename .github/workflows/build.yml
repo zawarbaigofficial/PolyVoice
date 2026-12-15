@@ -54,9 +54,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if (Test-Path windows-build.log) {
-            $lines = Get-Content windows-build.log
-            $tail = $lines | Select-Object -Last 1200
-            $tail | Out-File -Encoding utf8 "$env:RUNNER_TEMP\issue.md"
+            $raw = Get-Content windows-build.log -Raw
+            if ($raw.Length -gt 60000) { $raw = $raw.Substring($raw.Length - 60000) }
+            $raw | Out-File -Encoding utf8 "$env:RUNNER_TEMP\issue.md"
             gh issue create --title "CI debug log: windows run ${{ github.run_number }}" --body-file "$env:RUNNER_TEMP\issue.md" --repo ${{ github.repository }}
           }
 
@@ -103,7 +103,17 @@ jobs:
       - name: Build Android Release APK
         run: |
           set -o pipefail
-          flutter build apk --release --verbose 2>&1 | tee android-build.log
+          for attempt in 1 2 3; do
+            echo "Android build attempt $attempt"
+            if flutter build apk --release --verbose 2>&1 | tee android-build.log; then
+              exit 0
+            fi
+            if ! grep -qE "429|Too Many Requests|Could not (GET|resolve|download)|network" android-build.log; then
+              exit 1
+            fi
+            sleep 20
+          done
+          exit 1
 
       - name: Publish Android build log on failure
         if: failure()
