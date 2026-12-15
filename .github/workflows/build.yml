@@ -7,10 +7,6 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
-
 env:
   FLUTTER_VERSION: "3.50.3"
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
@@ -42,23 +38,7 @@ jobs:
         run: flutter analyze
 
       - name: Build Windows Release
-        shell: pwsh
-        run: |
-          flutter build windows --release --verbose 2>&1 | Tee-Object -FilePath windows-build.log
-          exit $LASTEXITCODE
-
-      - name: Publish Windows build log on failure
-        if: failure()
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if (Test-Path windows-build.log) {
-            $raw = Get-Content windows-build.log -Raw
-            if ($raw.Length -gt 60000) { $raw = $raw.Substring($raw.Length - 60000) }
-            $raw | Out-File -Encoding utf8 "$env:RUNNER_TEMP\issue.md"
-            gh issue create --title "CI debug log: windows run ${{ github.run_number }}" --body-file "$env:RUNNER_TEMP\issue.md" --repo ${{ github.repository }}
-          }
+        run: flutter build windows --release
 
       - name: Package Windows Release ZIP
         shell: pwsh
@@ -117,7 +97,7 @@ jobs:
           set -o pipefail
           for attempt in 1 2 3 4 5; do
             echo "Android build attempt $attempt"
-            if flutter build apk --release --verbose 2>&1 | tee android-build.log; then
+            if flutter build apk --release 2>&1 | tee android-build.log; then
               exit 0
             fi
             if ! grep -qE "429|Too Many Requests|Could not (GET|resolve|download)|network" android-build.log; then
@@ -126,16 +106,6 @@ jobs:
             sleep 45
           done
           exit 1
-
-      - name: Publish Android build log on failure
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -f android-build.log ]; then
-            tail -c 60000 android-build.log > "$RUNNER_TEMP/issue.md"
-            gh issue create --title "CI debug log: android run ${{ github.run_number }}" --body-file "$RUNNER_TEMP/issue.md" --repo ${{ github.repository }}
-          fi
 
       - name: Prepare APK artifact
         run: cp build/app/outputs/flutter-apk/app-release.apk polyvoice-android.apk

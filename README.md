@@ -13,11 +13,9 @@ If you want ready-to-install Android APKs and Windows executables without instal
 2. Open your repository on GitHub and click the **Actions** tab.
 3. Wait for the **Build PolyVoice Glass (Android & Windows)** workflow to finish (or click **Run workflow** manually).
 4. Scroll down to **Artifacts** at the bottom of the completed workflow run:
-   - **`polyvoice-glass-android-apks`**:
-     - Use **`app-arm64-v8a-release.apk`** for almost all modern Android phones (64-bit).
-     - Use **`app-armeabi-v7a-release.apk`** only for older 32-bit Android phones.
-     - Use **`app-x86_64-release.apk`** for Android emulators on Intel/AMD PCs.
-   - **`polyvoice-glass-windows-x64`**:
+   - **`polyvoice-android-apk`**:
+     - Contains **`polyvoice-android.apk`**, a single universal APK for arm64-v8a, armeabi-v7a, and x86_64. Download it on your Android phone and install it.
+   - **`polyvoice-windows-x64`**:
      - Unzip the folder on Windows and double-click **`polyvoice_glass.exe`** (keep `sentencepiece_bridge.dll` and all `.dll` files in the same folder).
 
 ---
@@ -31,7 +29,7 @@ If you want ready-to-install Android APKs and Windows executables without instal
    - Install **Android Studio** (or Android Command-line Tools).
    - Inside Android Studio → **SDK Manager → SDK Tools**, install:
      - **Android SDK Platform 35**
-     - **NDK (Side by side)** version **`26.3.11579264`**
+     - **NDK (Side by side)** version **`28.2.13676358`**
      - **CMake** version **`3.22.1`** (or newer)
    - Accept licenses: `flutter doctor --android-licenses`
 3. **If building for Windows:**
@@ -106,7 +104,7 @@ After making code changes, an agent with Flutter SDK installed should run:
 flutter pub get
 flutter analyze
 flutter test
-# On Linux/macOS/Windows with Android SDK + NDK 26.3.11579264:
+# On Linux/macOS/Windows with Android SDK + NDK 28.2.13676358:
 flutter build apk --release --split-per-abi
 # On Windows with MSVC C++ toolchain:
 flutter build windows --release
@@ -138,7 +136,7 @@ Corrupted `.part` downloads that fail SHA-256 checks are automatically deleted a
 If you want to compile the C++ SentencePiece bridge outside Gradle or Flutter's Windows build:
 - **Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`):**
   ```bash
-  ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/26.3.11579264 ./native/sentencepiece_bridge/build_android.sh
+  ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358 ./native/sentencepiece_bridge/build_android.sh
   ```
 - **Windows (`x64`):**
   ```powershell
