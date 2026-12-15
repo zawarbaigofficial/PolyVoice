@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -48,12 +49,13 @@ class ModelDownloadService extends ChangeNotifier {
   static const String _prefHashesKey = 'polyvoice_verified_hashes_v1';
   static const int _maxRetriesPerFile = 3;
 
-  /// Artifacts required for offline M2M100-418M INT8 translation.
+  /// Artifacts required for offline translation and offline voice input/output
+  /// for English, Urdu, Uzbek and Russian.
   ///
-  /// When hosting on your own GitHub Release or Hugging Face mirror, you can
-  /// populate [expectedSha256] directly or place a `checksums.json` file at
-  /// `<baseUrl>/checksums.json` mapping `fileName` -> lowercase 64-hex SHA-256.
-  /// Hugging Face LFS responses also provide `x-linked-etag` SHA-256 hashes.
+  /// All hashes below are pinned to the real file SHA-256 (Git LFS OID), so
+  /// verification never depends on CDN ETag headers. A custom mirror can still
+  /// use a `checksums.json` manifest, and Hugging Face LFS responses provide
+  /// `x-linked-etag` SHA-256 hashes.
   static const List<ModelArtifactSpec> artifacts = [
     ModelArtifactSpec(
       id: 'sentencepiece',
@@ -61,15 +63,17 @@ class ModelDownloadService extends ChangeNotifier {
       fileName: 'sentencepiece.bpe.model',
       relativeUrlPath: 'sentencepiece.bpe.model',
       minExpectedBytes: 1000000, // ~2.4 MB
-      expectedSha256: '',
+      expectedSha256:
+          'd8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a',
     ),
     ModelArtifactSpec(
       id: 'vocab',
       displayName: 'Language Vocabulary Map',
       fileName: 'vocab.json',
       relativeUrlPath: 'vocab.json',
-      minExpectedBytes: 500000, // ~2.6 MB
-      expectedSha256: '',
+      minExpectedBytes: 500000, // ~3.7 MB
+      expectedSha256:
+          '380e263bf4efc45fa72251fb19336a9593307bc4',
       requiredForInference: false,
     ),
     ModelArtifactSpec(
@@ -78,7 +82,8 @@ class ModelDownloadService extends ChangeNotifier {
       fileName: 'encoder_model_quantized.onnx',
       relativeUrlPath: 'onnx/encoder_model_quantized.onnx',
       minExpectedBytes: 50000000, // >50 MB
-      expectedSha256: '',
+      expectedSha256:
+          '13a94e354a9140764eb81102d77d3ec6952d796e6f113c651eeb3c3443da0386',
     ),
     ModelArtifactSpec(
       id: 'decoder',
@@ -86,7 +91,109 @@ class ModelDownloadService extends ChangeNotifier {
       fileName: 'decoder_model_quantized.onnx',
       relativeUrlPath: 'onnx/decoder_model_quantized.onnx',
       minExpectedBytes: 50000000, // >50 MB
-      expectedSha256: '',
+      expectedSha256:
+          '007654bcabb6cea6fd3bde34ce933137b431330b3755781145d7b6906270b45a',
+    ),
+    ModelArtifactSpec(
+      id: 'whisper_encoder',
+      displayName: 'Offline Voice Input - Encoder',
+      fileName: 'base-encoder.int8.onnx',
+      relativeUrlPath: 'voice/whisper/base-encoder.int8.onnx',
+      absoluteUrl:
+          'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-encoder.int8.onnx',
+      relativeDir: 'voice/whisper',
+      minExpectedBytes: 20000000, // ~29 MB
+      expectedSha256:
+          '0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11',
+    ),
+    ModelArtifactSpec(
+      id: 'whisper_decoder',
+      displayName: 'Offline Voice Input - Decoder',
+      fileName: 'base-decoder.int8.onnx',
+      relativeUrlPath: 'voice/whisper/base-decoder.int8.onnx',
+      absoluteUrl:
+          'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-decoder.int8.onnx',
+      relativeDir: 'voice/whisper',
+      minExpectedBytes: 100000000, // ~131 MB
+      expectedSha256:
+          '9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d',
+    ),
+    ModelArtifactSpec(
+      id: 'whisper_tokens',
+      displayName: 'Offline Voice Input - Tokens',
+      fileName: 'base-tokens.txt',
+      relativeUrlPath: 'voice/whisper/base-tokens.txt',
+      absoluteUrl:
+          'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-tokens.txt',
+      relativeDir: 'voice/whisper',
+      minExpectedBytes: 500000, // ~0.8 MB
+      expectedSha256:
+          'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126',
+    ),
+    ModelArtifactSpec(
+      id: 'tts_en',
+      displayName: 'Offline Voice Output - English',
+      fileName: 'vits-piper-en_US-amy-low-int8.tar.bz2',
+      relativeUrlPath: 'voice/tts/en/vits-piper-en_US-amy-low-int8.tar.bz2',
+      absoluteUrl:
+          'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low-int8.tar.bz2',
+      relativeDir: 'voice/tts/en',
+      minExpectedBytes: 15000000, // ~21 MB
+      expectedSha256:
+          '93070ac9fadf512e56c46bdd0c5d2ce96b424fdc4e683d560167410bd2c4df7d',
+      isArchive: true,
+    ),
+    ModelArtifactSpec(
+      id: 'tts_ur',
+      displayName: 'Offline Voice Output - Urdu',
+      fileName: 'vits-piper-ur_PK-fasih-medium-int8.tar.bz2',
+      relativeUrlPath:
+          'voice/tts/ur/vits-piper-ur_PK-fasih-medium-int8.tar.bz2',
+      absoluteUrl:
+          'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ur_PK-fasih-medium-int8.tar.bz2',
+      relativeDir: 'voice/tts/ur',
+      minExpectedBytes: 15000000, // ~21 MB
+      expectedSha256:
+          '5b4481d8fd03b849f9c9b7b484a51b34014ca7308c2aabd7f0f2688ed8721234',
+      isArchive: true,
+    ),
+    ModelArtifactSpec(
+      id: 'tts_ru',
+      displayName: 'Offline Voice Output - Russian',
+      fileName: 'vits-piper-ru_RU-denis-medium-int8.tar.bz2',
+      relativeUrlPath:
+          'voice/tts/ru/vits-piper-ru_RU-denis-medium-int8.tar.bz2',
+      absoluteUrl:
+          'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium-int8.tar.bz2',
+      relativeDir: 'voice/tts/ru',
+      minExpectedBytes: 15000000, // ~21 MB
+      expectedSha256:
+          'd710e29eb7854c42461d16d65d3cef753cc559639ca75806edc75ba71f23af66',
+      isArchive: true,
+    ),
+    ModelArtifactSpec(
+      id: 'tts_uz_model',
+      displayName: 'Offline Voice Output - Uzbek',
+      fileName: 'uz_UZ-cv30fd02-medium.onnx',
+      relativeUrlPath: 'voice/tts/uz/uz_UZ-cv30fd02-medium.onnx',
+      absoluteUrl:
+          'https://huggingface.co/rhasspy/piper-voices/resolve/main/uz/uz_UZ/cv30fd02/medium/uz_UZ-cv30fd02-medium.onnx',
+      relativeDir: 'voice/tts/uz',
+      minExpectedBytes: 50000000, // ~63 MB
+      expectedSha256:
+          '17f58be9ccfdb33330a7cee6ebb4729458779f62fe030f8d1147f6135ba65e27',
+    ),
+    ModelArtifactSpec(
+      id: 'tts_uz_config',
+      displayName: 'Offline Voice Output - Uzbek Config',
+      fileName: 'uz_UZ-cv30fd02-medium.onnx.json',
+      relativeUrlPath: 'voice/tts/uz/uz_UZ-cv30fd02-medium.onnx.json',
+      absoluteUrl:
+          'https://huggingface.co/rhasspy/piper-voices/resolve/main/uz/uz_UZ/cv30fd02/medium/uz_UZ-cv30fd02-medium.onnx.json',
+      relativeDir: 'voice/tts/uz',
+      minExpectedBytes: 1000, // ~6 KB
+      expectedSha256:
+          'f13b4ecac252ba5fead4284b16c16deac54fbe5474c6839690ac8baa52ee8800',
     ),
   ];
 
@@ -144,15 +251,61 @@ class ModelDownloadService extends ChangeNotifier {
     );
   }
 
+  String _artifactLocalPath(String modelDir, ModelArtifactSpec spec) {
+    final sep = Platform.pathSeparator;
+    final sub = spec.relativeDir.trim().replaceAll('/', sep);
+    if (sub.isEmpty) return '$modelDir$sep${spec.fileName}';
+    return '$modelDir$sep$sub$sep${spec.fileName}';
+  }
+
+  bool _isArtifactComplete(ModelArtifactSpec spec, String modelDir) {
+    final localPath = _artifactLocalPath(modelDir, spec);
+    final file = File(localPath);
+    if (spec.isArchive) {
+      final marker = File('$localPath.done');
+      if (!marker.existsSync()) return false;
+      final expected = spec.expectedSha256.trim().toLowerCase();
+      if (expected.isNotEmpty) {
+        try {
+          if (marker.readAsStringSync().trim().toLowerCase() != expected) {
+            return false;
+          }
+        } catch (_) {
+          return false;
+        }
+      }
+      return file.parent.existsSync();
+    }
+    return file.existsSync() && file.lengthSync() >= spec.minExpectedBytes;
+  }
+
+  Future<int> _directorySize(Directory dir) async {
+    if (!await dir.exists()) return 0;
+    int total = 0;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File) {
+        total += await entity.length();
+      } else if (entity is Directory) {
+        total += await _directorySize(entity);
+      }
+    }
+    return total;
+  }
+
   Future<int> getDownloadedBytesTotal() async {
     final paths = await getModelPaths();
     int total = 0;
     for (final spec in artifacts) {
-      final f = File('${paths.directory}${Platform.pathSeparator}${spec.fileName}');
+      final localPath = _artifactLocalPath(paths.directory, spec);
+      if (spec.isArchive) {
+        total += await _directorySize(Directory(File(localPath).parent.path));
+        continue;
+      }
+      final f = File(localPath);
       if (await f.exists()) {
         total += await f.length();
       }
-      final part = File('${f.path}.part');
+      final part = File('$localPath.part');
       if (await part.exists()) {
         total += await part.length();
       }
@@ -166,22 +319,19 @@ class ModelDownloadService extends ChangeNotifier {
     int totalBytes = 0;
 
     for (final spec in artifacts) {
-      final file = File('${paths.directory}${Platform.pathSeparator}${spec.fileName}');
-      if (await file.exists()) {
-        final len = await file.length();
-        if (len >= spec.minExpectedBytes) {
-          completed++;
-          totalBytes += len;
+      if (_isArtifactComplete(spec, paths.directory)) {
+        completed++;
+        final localPath = _artifactLocalPath(paths.directory, spec);
+        final file = File(localPath);
+        if (!spec.isArchive && await file.exists()) {
+          totalBytes += await file.length();
         }
       }
     }
 
     final requiredDone = artifacts
         .where((a) => a.requiredForInference)
-        .every((a) {
-      final f = File('${paths.directory}${Platform.pathSeparator}${a.fileName}');
-      return f.existsSync() && f.lengthSync() >= a.minExpectedBytes;
-    });
+        .every((a) => _isArtifactComplete(a, paths.directory));
 
     if (!_isRunning) {
       _snapshot = DownloadProgressSnapshot(
@@ -190,12 +340,13 @@ class ModelDownloadService extends ChangeNotifier {
             : EngineReadinessState.notDownloaded,
         receivedBytes: totalBytes,
         totalBytes: totalBytes,
-        currentArtifactName: requiredDone ? 'Offline packs ready' : '',
+        currentArtifactName:
+            requiredDone ? 'Offline translation & voice packs ready' : '',
         completedFiles: completed,
         totalFiles: artifacts.length,
         statusMessage: requiredDone
-            ? 'Ready for offline translation'
-            : 'Language pack download required once',
+            ? 'Ready for offline translation & voice'
+            : 'Offline pack download required once',
       );
       notifyListeners();
     }
@@ -225,10 +376,7 @@ class ModelDownloadService extends ChangeNotifier {
 
       int completedCount = 0;
       for (final spec in artifacts) {
-        final targetFile =
-            File('${paths.directory}${Platform.pathSeparator}${spec.fileName}');
-        if (await targetFile.exists() &&
-            await targetFile.length() >= spec.minExpectedBytes) {
+        if (_isArtifactComplete(spec, paths.directory)) {
           completedCount++;
         }
       }
@@ -250,10 +398,9 @@ class ModelDownloadService extends ChangeNotifier {
       for (int i = 0; i < artifacts.length; i++) {
         final spec = artifacts[i];
         final targetFile =
-            File('${paths.directory}${Platform.pathSeparator}${spec.fileName}');
+            File(_artifactLocalPath(paths.directory, spec));
 
-        if (await targetFile.exists() &&
-            await targetFile.length() >= spec.minExpectedBytes) {
+        if (_isArtifactComplete(spec, paths.directory)) {
           continue;
         }
 
@@ -344,13 +491,16 @@ class ModelDownloadService extends ChangeNotifier {
     required int attempt,
     required Map<String, String> verifiedHashes,
   }) async {
+    await targetFile.parent.create(recursive: true);
     final partFile = File('${targetFile.path}.part');
     int existingBytes = 0;
     if (await partFile.exists()) {
       existingBytes = await partFile.length();
     }
 
-    final uri = _buildArtifactUri(spec.relativeUrlPath);
+    final uri = spec.absoluteUrl.trim().isNotEmpty
+        ? Uri.parse(spec.absoluteUrl.trim())
+        : _buildArtifactUri(spec.relativeUrlPath);
     final request = http.Request('GET', uri);
     request.headers['User-Agent'] = 'PolyVoiceGlass/1.0';
     if (existingBytes > 0) {
@@ -385,11 +535,11 @@ class ModelDownloadService extends ChangeNotifier {
         contentLength > 0 ? existingBytes + contentLength : 0;
 
     // Extract SHA-256 from Hugging Face `x-linked-etag` when no explicit hash is set.
+    // Never use the plain `etag` header: on the CDN it can be a Xet hash, not
+    // the SHA-256 of the downloaded file.
     String? effectiveExpectedSha = expectedSha256;
     if (effectiveExpectedSha == null || effectiveExpectedSha.isEmpty) {
-      final linkedEtag = response.headers['x-linked-etag'] ??
-          response.headers['etag'] ??
-          '';
+      final linkedEtag = response.headers['x-linked-etag'] ?? '';
       final cleaned = linkedEtag.replaceAll('"', '').trim().toLowerCase();
       if (RegExp(r'^[a-f0-9]{64}$').hasMatch(cleaned)) {
         effectiveExpectedSha = cleaned;
@@ -490,7 +640,49 @@ class ModelDownloadService extends ChangeNotifier {
       await targetFile.delete();
     }
     await partFile.rename(targetFile.path);
+    if (spec.isArchive) {
+      await _extractTarBz2Archive(targetFile, targetFile.parent);
+      final marker = File('${targetFile.path}.done');
+      await marker.writeAsString(actualSha, flush: true);
+      await targetFile.delete();
+    }
     verifiedHashes[spec.fileName] = actualSha;
+  }
+
+  Future<void> _extractTarBz2Archive(
+    File archiveFile,
+    Directory outputDir,
+  ) async {
+    final compressed = await archiveFile.readAsBytes();
+    final tarBytes = BZip2Decoder().decodeBytes(compressed, verify: true);
+    final archive = TarDecoder().decodeBytes(tarBytes, verify: true);
+    if (!await outputDir.exists()) {
+      await outputDir.create(recursive: true);
+    }
+    final outPath = outputDir.absolute.path;
+    final sep = Platform.pathSeparator;
+    for (final entry in archive.files) {
+      if (entry.isDirectory || entry.isSymbolicLink) continue;
+      var name = entry.name.replaceAll('\\', '/');
+      while (name.startsWith('./')) {
+        name = name.substring(2);
+      }
+      if (name.startsWith('/')) name = name.substring(1);
+      final segments =
+          name.split('/').where((segment) => segment.isNotEmpty).toList();
+      // Archive entries are wrapped in a single top-level folder.
+      if (segments.length > 1) segments.removeAt(0);
+      if (segments.isEmpty || segments.any((segment) => segment == '..')) {
+        continue;
+      }
+      final file = File('$outPath$sep${segments.join(sep)}');
+      await file.parent.create(recursive: true);
+      final bytes = entry.readBytes();
+      if (bytes != null) {
+        await file.writeAsBytes(bytes, flush: false);
+      }
+      await entry.close();
+    }
   }
 
   Future<String> _computeFileSha256(File file) async {

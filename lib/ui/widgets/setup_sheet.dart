@@ -106,8 +106,9 @@ class _SetupSheetState extends State<SetupSheet> {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'Download the translation pack once to translate English, '
-                      'Urdu, Uzbek, and Russian even without internet.',
+                      'Download the offline pack once to translate and use voice '
+                      'input and spoken playback for English, Urdu, Uzbek, and '
+                      'Russian without internet.',
                       style: TextStyle(
                         fontSize: 13.5,
                         color: PolyVoiceTheme.textSecondary,
@@ -278,6 +279,7 @@ class _SetupSheetState extends State<SetupSheet> {
                     await _loadStorageStats();
                     if (ok) {
                       await widget.onEnsureEngineLoaded();
+                      await widget.voiceService.refreshVoiceSupport();
                     }
                   },
                   icon: Icon(
@@ -338,6 +340,16 @@ class _SetupSheetState extends State<SetupSheet> {
                 label: const Text('Recheck'),
               ),
             ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            widget.voiceService.offlineVoiceReady
+                ? 'Offline voice is ready for all languages.'
+                : 'Download the offline pack for voice input and spoken playback in all languages.',
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: PolyVoiceTheme.textSecondary,
+            ),
           ),
           const SizedBox(height: 6),
           for (final lang in AppLanguage.values)
@@ -450,6 +462,7 @@ class _SetupSheetState extends State<SetupSheet> {
                     onPressed: () async {
                       await widget.onnxService.disposeEngine();
                       await widget.downloadService.deleteDownloadedModels();
+                      await widget.voiceService.refreshVoiceSupport();
                       await _loadStorageStats();
                     },
                     style: TextButton.styleFrom(

@@ -1,26 +1,43 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../models/translation_models.dart';
 import 'm2m100_onnx_service.dart';
+import 'model_download_service.dart';
+import 'offline_voice_engine.dart';
 
-/// Coordinates Speech-to-Text, M2M100 ONNX translation, and Text-to-Speech
-/// using a strict turn-based state machine (`idle` -> `listening` ->
-/// `translating` -> `speaking` -> `idle`) to eliminate audio feedback loops.
+/// Coordinates offline Speech-to-Text (Whisper), M2M100 ONNX translation, and
+/// offline Text-to-Speech (Piper) using a strict turn-based state machine
+/// (`idle` -> `listening` -> `translating` -> `speaking` -> `idle`).
+///
+/// If the offline voice models are not downloaded yet, it falls back to the
+/// device speech recognizer and system TTS where available.
 class VoiceIoService extends ChangeNotifier {
   VoiceIoService({
     required M2M100OnnxService translationEngine,
-  }) : _translationEngine = translationEngine;
+    required ModelDownloadService downloadService,
+  })  : _translationEngine = translationEngine,
+        _downloadService = downloadService;
 
   final M2M100OnnxService _translationEngine;
+  final ModelDownloadService _downloadService;
   final SpeechToText _stt = SpeechToText();
   final FlutterTts _tts = FlutterTts();
+  final AudioRecorder _recorder = AudioRecorder();
+  final AudioPlayer _player = AudioPlayer();
+  final OfflineVoiceEngine _offlineVoice = OfflineVoiceEngine();
 
   ConversationTurnState _turnState = ConversationTurnState.idle;
   VoiceInputMode _inputMode = VoiceInputMode.pushToTalk;
@@ -42,7 +59,19 @@ class VoiceIoService extends ChangeNotifier {
   final Map<AppLanguage, LanguageVoiceSupport> _voiceSupport = {};
   List<LocaleName> _sttLocales = const [];
 
+  bool _offlineVoiceReady = false;
+  String _modelDir = '';
+
+  StreamSubscription<Uint8List>? _recordSub;
+  final BytesBuilder _pcmBytes = BytesBuilder();
+  bool _isRecording = false;
+  bool _hasSpeech = false;
+  int _silenceMs = 0;
+  int _totalRecordMs = 0;
+  bool _isFinalizingStop = false;
+
   Completer<void>? _ttsCompleter;
+  Completer<void>? _playbackCompleter;
   bool _disposed = false;
   bool _isFinalizingSpeech = false;
 
@@ -53,7 +82,8 @@ class VoiceIoService extends ChangeNotifier {
   AppLanguage get sourceLang => _sourceLang;
   AppLanguage get targetLang => _targetLang;
   SpeakerSide get activeSpeakerSide => _activeSpeakerSide;
-  bool get sttEngineReady => _sttEngineReady;
+  bool get sttEngineReady => _offlineVoiceReady || _sttEngineReady;
+  bool get offlineVoiceReady => _offlineVoiceReady;
   bool get micPermissionDenied => _micPermissionDenied;
   double get soundLevel => _soundLevel;
   String get liveTranscript => _liveTranscript;
@@ -63,10 +93,12 @@ class VoiceIoService extends ChangeNotifier {
   Map<AppLanguage, LanguageVoiceSupport> get voiceSupport =>
       Map.unmodifiable(_voiceSupport);
 
-  bool get canUseVoiceForCurrentSource =>
-      _sttEngineReady &&
-      !_micPermissionDenied &&
-      (_voiceSupport[_sourceLang]?.sttAvailable ?? true);
+  bool get canUseVoiceForCurrentSource {
+    if (_micPermissionDenied) return false;
+    final support = _voiceSupport[_sourceLang];
+    if (support == null) return _offlineVoiceReady;
+    return support.sttAvailable && (_offlineVoiceReady || _sttEngineReady);
+  }
 
   Future<void> initialize() async {
     await _configureTts();
@@ -100,7 +132,8 @@ class VoiceIoService extends ChangeNotifier {
       final micStatus = await Permission.microphone.status;
       if (micStatus.isDenied) {
         final requested = await Permission.microphone.request();
-        _micPermissionDenied = requested.isDenied || requested.isPermanentlyDenied;
+        _micPermissionDenied =
+            requested.isDenied || requested.isPermanentlyDenied;
       } else {
         _micPermissionDenied = micStatus.isPermanentlyDenied;
       }
@@ -125,13 +158,24 @@ class VoiceIoService extends ChangeNotifier {
   }
 
   Future<void> refreshVoiceSupport() async {
+    try {
+      final paths = await _downloadService.getModelPaths();
+      _modelDir = paths.directory;
+      _offlineVoiceReady =
+          OfflineVoiceEngine.voiceModelsAvailable(paths.directory);
+    } catch (_) {
+      _offlineVoiceReady = false;
+    }
+
     for (final lang in AppLanguage.values) {
-      final sttLocale = _matchSttLocale(lang);
-      final ttsLocale = await _matchTtsLocale(lang);
+      final sttLocale = _offlineVoiceReady ? 'offline-whisper' : _matchSttLocale(lang);
+      final ttsLocale =
+          _offlineVoiceReady ? 'offline-piper' : await _matchTtsLocale(lang);
       _voiceSupport[lang] = LanguageVoiceSupport(
         language: lang,
-        sttAvailable: _sttEngineReady && sttLocale != null,
-        ttsAvailable: ttsLocale != null,
+        sttAvailable:
+            _offlineVoiceReady || (_sttEngineReady && sttLocale != null),
+        ttsAvailable: _offlineVoiceReady || ttsLocale != null,
         sttLocaleId: sttLocale,
         ttsLocaleId: ttsLocale,
       );
@@ -235,6 +279,29 @@ class VoiceIoService extends ChangeNotifier {
     await refreshVoiceSupport();
   }
 
+  Future<bool> _ensureMicPermission() async {
+    try {
+      final granted = await _recorder.hasPermission();
+      if (granted) {
+        _micPermissionDenied = false;
+        return true;
+      }
+    } catch (_) {
+      // Fall through to permission_handler below.
+    }
+    try {
+      final status = await Permission.microphone.request();
+      if (status.isGranted) {
+        _micPermissionDenied = false;
+        return true;
+      }
+      _micPermissionDenied = status.isDenied || status.isPermanentlyDenied;
+    } catch (_) {
+      // Desktop platforms where permission_handler is a no-op.
+    }
+    return false;
+  }
+
   /// Starts listening for voice input from [speakerSide].
   /// Strictly refuses to listen while TTS is speaking to prevent feedback loops.
   Future<void> startListening({
@@ -249,6 +316,22 @@ class VoiceIoService extends ChangeNotifier {
 
     if (!_translationEngine.isReady) {
       _setError('Download the offline language pack first to translate.');
+      return;
+    }
+
+    if (speakerSide != null && speakerSide != _activeSpeakerSide) {
+      swapLanguages();
+    }
+
+    if (_offlineVoiceReady) {
+      final micOk = await _ensureMicPermission();
+      if (!micOk) {
+        _setError(
+          'Microphone permission is off. Use the keyboard below or allow mic access.',
+        );
+        return;
+      }
+      await _startOfflineRecording();
       return;
     }
 
@@ -268,13 +351,9 @@ class VoiceIoService extends ChangeNotifier {
     if (!_sttEngineReady || support == null || !support.sttAvailable) {
       _setError(
         'Voice input for ${_sourceLang.englishName} is unavailable on this device. '
-        'Type your message instead.',
+        'Download the offline voice pack in Setup, or type your message instead.',
       );
       return;
-    }
-
-    if (speakerSide != null && speakerSide != _activeSpeakerSide) {
-      swapLanguages();
     }
 
     _lastError = null;
@@ -296,7 +375,6 @@ class VoiceIoService extends ChangeNotifier {
         ),
         onResult: _handleSttResult,
         onSoundLevelChange: (level) {
-          // Normalize platform dB range (-2..10 or 0..60) cleanly into 0..1.
           _soundLevel = ((level + 2.0) / 12.0).clamp(0.0, 1.0);
           notifyListeners();
         },
@@ -306,8 +384,143 @@ class VoiceIoService extends ChangeNotifier {
     }
   }
 
+  Future<void> _startOfflineRecording() async {
+    _lastError = null;
+    _statusNote = null;
+    _liveTranscript = '';
+    _soundLevel = 0.0;
+    _pcmBytes.clear();
+    _hasSpeech = false;
+    _silenceMs = 0;
+    _totalRecordMs = 0;
+    _isFinalizingSpeech = false;
+    _isFinalizingStop = false;
+    _setTurnState(ConversationTurnState.listening);
+
+    try {
+      final stream = await _recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+      );
+      _isRecording = true;
+      _recordSub = stream.listen(
+        _handleRecordedChunk,
+        onError: (Object error) {
+          if (_turnState == ConversationTurnState.listening) {
+            _setError('Microphone stream error: $error');
+          }
+        },
+      );
+    } catch (e) {
+      _isRecording = false;
+      _setTurnState(ConversationTurnState.idle);
+      _setError('Could not start voice input. You can type your text below.');
+    }
+  }
+
+  void _handleRecordedChunk(Uint8List chunk) {
+    if (_disposed || !_isRecording || _isFinalizingStop) return;
+    if (_turnState != ConversationTurnState.listening) return;
+
+    _pcmBytes.add(chunk);
+    final sampleCount = chunk.lengthInBytes ~/ 2;
+    if (sampleCount > 0) {
+      final data = ByteData.sublistView(chunk);
+      double sumSq = 0;
+      for (int i = 0; i < sampleCount; i++) {
+        final s = data.getInt16(i * 2, Endian.little) / 32768.0;
+        sumSq += s * s;
+      }
+      final rms = math.sqrt(sumSq / sampleCount);
+      _soundLevel = (rms * 8.0).clamp(0.0, 1.0);
+      final chunkMs = sampleCount ~/ 16; // 16 samples per ms at 16 kHz
+      _totalRecordMs += chunkMs;
+      if (rms > 0.012) {
+        _hasSpeech = true;
+        _silenceMs = 0;
+      } else if (_hasSpeech) {
+        _silenceMs += chunkMs;
+      }
+      notifyListeners();
+
+      if (!_isFinalizingStop &&
+          _hasSpeech &&
+          _silenceMs >= 1600 &&
+          _turnState == ConversationTurnState.listening) {
+        unawaited(stopListeningAndTranslate());
+      } else if (!_isFinalizingStop &&
+          !_hasSpeech &&
+          _totalRecordMs >= 15000) {
+        unawaited(stopListeningAndTranslate());
+      } else if (!_isFinalizingStop &&
+          _totalRecordMs >= 45000 &&
+          _turnState == ConversationTurnState.listening) {
+        unawaited(stopListeningAndTranslate());
+      }
+    }
+  }
+
   Future<void> stopListeningAndTranslate() async {
     if (_turnState != ConversationTurnState.listening) return;
+
+    if (_offlineVoiceReady && _isRecording) {
+      if (_isFinalizingStop) return;
+      _isFinalizingStop = true;
+      try {
+        await _recordSub?.cancel();
+        _recordSub = null;
+        try {
+          await _recorder.stop();
+        } catch (_) {}
+        _isRecording = false;
+
+        final bytes = _pcmBytes.takeBytes();
+        _pcmBytes.clear();
+        _soundLevel = 0.0;
+        notifyListeners();
+
+        if (bytes.lengthInBytes < 3200) {
+          _statusNote = 'Didn\'t catch anything — tap the mic to try again.';
+          _setTurnState(ConversationTurnState.idle);
+          return;
+        }
+
+        final samples = _pcm16ToFloat32(bytes);
+        _setTurnState(ConversationTurnState.translating);
+        try {
+          final text = await _offlineVoice.transcribe(
+            samples: samples,
+            sampleRate: 16000,
+            language: _sourceLang,
+            modelDir: _modelDir,
+          );
+          if (_disposed) return;
+          final trimmed = text.trim();
+          if (trimmed.isEmpty) {
+            _statusNote = 'Didn\'t catch anything — tap the mic to try again.';
+            _setTurnState(ConversationTurnState.idle);
+            return;
+          }
+          _liveTranscript = trimmed;
+          notifyListeners();
+          await _processIncomingText(
+            text: trimmed,
+            isVoiceOrigin: true,
+          );
+        } catch (e) {
+          _setError('Offline voice recognition failed: $e');
+        }
+      } finally {
+        _isFinalizingStop = false;
+        _isFinalizingSpeech = false;
+      }
+      return;
+    }
+
+    // System speech-recognizer fallback.
     try {
       await _stt.stop();
     } catch (_) {}
@@ -325,7 +538,18 @@ class VoiceIoService extends ChangeNotifier {
     }
   }
 
+  Float32List _pcm16ToFloat32(Uint8List bytes) {
+    final count = bytes.lengthInBytes ~/ 2;
+    final data = ByteData.sublistView(bytes);
+    final out = Float32List(count);
+    for (int i = 0; i < count; i++) {
+      out[i] = data.getInt16(i * 2, Endian.little) / 32768.0;
+    }
+    return out;
+  }
+
   Future<void> cancelActiveTurn() async {
+    await _stopOfflineRecorder();
     try {
       if (_stt.isListening) {
         await _stt.cancel();
@@ -335,7 +559,21 @@ class VoiceIoService extends ChangeNotifier {
     _liveTranscript = '';
     _soundLevel = 0.0;
     _lastError = null;
+    _isFinalizingSpeech = false;
+    _isFinalizingStop = false;
     _setTurnState(ConversationTurnState.idle);
+  }
+
+  Future<void> _stopOfflineRecorder() async {
+    await _recordSub?.cancel();
+    _recordSub = null;
+    if (_isRecording) {
+      try {
+        await _recorder.stop();
+      } catch (_) {}
+    }
+    _isRecording = false;
+    _pcmBytes.clear();
   }
 
   Future<void> submitTypedText(
@@ -350,6 +588,7 @@ class VoiceIoService extends ChangeNotifier {
     }
 
     if (_turnState == ConversationTurnState.listening) {
+      await _stopOfflineRecorder();
       try {
         await _stt.cancel();
       } catch (_) {}
@@ -365,6 +604,7 @@ class VoiceIoService extends ChangeNotifier {
 
   Future<void> replayMessageAudio(ConversationMessage message) async {
     if (_turnState == ConversationTurnState.listening) {
+      await _stopOfflineRecorder();
       try {
         await _stt.stop();
       } catch (_) {}
@@ -376,6 +616,10 @@ class VoiceIoService extends ChangeNotifier {
     try {
       await _tts.stop();
     } catch (_) {}
+    try {
+      await _player.stop();
+    } catch (_) {}
+    _completePlaybackWaiter();
     _completeTtsWaiter();
     if (_turnState == ConversationTurnState.speaking) {
       _setTurnState(ConversationTurnState.idle);
@@ -383,7 +627,7 @@ class VoiceIoService extends ChangeNotifier {
   }
 
   void _handleSttResult(SpeechRecognitionResult result) {
-    if (_disposed) return;
+    if (_disposed || _offlineVoiceReady) return;
     _liveTranscript = result.recognizedWords;
     notifyListeners();
 
@@ -405,7 +649,7 @@ class VoiceIoService extends ChangeNotifier {
   }
 
   void _handleSttStatus(String status) {
-    if (_disposed) return;
+    if (_disposed || _offlineVoiceReady) return;
     if ((status == 'done' || status == 'notListening') &&
         _turnState == ConversationTurnState.listening &&
         !_isFinalizingSpeech) {
@@ -426,7 +670,7 @@ class VoiceIoService extends ChangeNotifier {
   }
 
   void _handleSttError(SpeechRecognitionError error) {
-    if (_disposed) return;
+    if (_disposed || _offlineVoiceReady) return;
     if (_turnState != ConversationTurnState.listening) return;
 
     _soundLevel = 0.0;
@@ -452,6 +696,7 @@ class VoiceIoService extends ChangeNotifier {
     }
 
     // Hard guard: make sure mic is off before translating/speaking.
+    await _stopOfflineRecorder();
     try {
       if (_stt.isListening) {
         await _stt.stop();
@@ -474,7 +719,8 @@ class VoiceIoService extends ChangeNotifier {
         targetLang: tgt,
       );
 
-      final tgtTtsAvailable = _voiceSupport[tgt]?.ttsAvailable ?? false;
+      final tgtTtsAvailable = _offlineVoiceReady ||
+          (_voiceSupport[tgt]?.ttsAvailable ?? false);
 
       final message = ConversationMessage(
         id: '${DateTime.now().microsecondsSinceEpoch}',
@@ -534,6 +780,19 @@ class VoiceIoService extends ChangeNotifier {
       return;
     }
 
+    // Strict pause of STT before TTS starts to prevent acoustic feedback loops.
+    await _stopOfflineRecorder();
+    try {
+      if (_stt.isListening) {
+        await _stt.stop();
+      }
+    } catch (_) {}
+
+    if (_offlineVoiceReady) {
+      await _speakOffline(cleaned, language);
+      return;
+    }
+
     final support = _voiceSupport[language];
     if (support == null || !support.ttsAvailable || support.ttsLocaleId == null) {
       _statusNote =
@@ -541,13 +800,6 @@ class VoiceIoService extends ChangeNotifier {
       _setTurnState(ConversationTurnState.idle);
       return;
     }
-
-    // Strict pause of STT before TTS starts to prevent acoustic feedback loops.
-    try {
-      if (_stt.isListening) {
-        await _stt.stop();
-      }
-    } catch (_) {}
 
     _setTurnState(ConversationTurnState.speaking);
     _ttsCompleter = Completer<void>();
@@ -570,12 +822,63 @@ class VoiceIoService extends ChangeNotifier {
     }
   }
 
+  Future<void> _speakOffline(String text, AppLanguage language) async {
+    _setTurnState(ConversationTurnState.speaking);
+    final completer = Completer<void>();
+    _playbackCompleter = completer;
+    StreamSubscription<void>? completeSub;
+    String? wavPath;
+    try {
+      final tempDir = await getTemporaryDirectory();
+      wavPath =
+          '${tempDir.path}${Platform.pathSeparator}polyvoice_tts_${DateTime.now().microsecondsSinceEpoch}.wav';
+      await _offlineVoice.synthesizeToWavFile(
+        text: text,
+        language: language,
+        modelDir: _modelDir,
+        outputPath: wavPath,
+      );
+      if (_disposed) return;
+      await _player.stop();
+      completeSub = _player.onPlayerComplete.listen((_) {
+        _completePlaybackWaiter();
+      });
+      await _player.play(DeviceFileSource(wavPath));
+      await completer.future.timeout(
+        const Duration(seconds: 40),
+        onTimeout: () {},
+      );
+    } catch (_) {
+      _statusNote = 'Offline audio playback unavailable; text translation shown.';
+    } finally {
+      await completeSub?.cancel();
+      _completePlaybackWaiter();
+      if (wavPath != null) {
+        try {
+          final file = File(wavPath);
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+      }
+      if (!_disposed && _turnState == ConversationTurnState.speaking) {
+        _setTurnState(ConversationTurnState.idle);
+      }
+    }
+  }
+
   void _completeTtsWaiter() {
     final completer = _ttsCompleter;
     if (completer != null && !completer.isCompleted) {
       completer.complete();
     }
     _ttsCompleter = null;
+  }
+
+  void _completePlaybackWaiter() {
+    final completer = _playbackCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+    _playbackCompleter = null;
   }
 
   void _setTurnState(ConversationTurnState next) {
@@ -593,8 +896,13 @@ class VoiceIoService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_recordSub?.cancel());
+    unawaited(_recorder.dispose());
+    unawaited(_player.dispose());
     unawaited(_stt.cancel());
     unawaited(_tts.stop());
+    _offlineVoice.dispose();
+    _completePlaybackWaiter();
     _completeTtsWaiter();
     super.dispose();
   }

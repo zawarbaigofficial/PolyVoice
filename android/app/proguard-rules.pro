@@ -10,3 +10,7 @@
 -keep class com.csdcorp.speech_to_text.** { *; }
 -keep class com.tundralabs.fluttertts.** { *; }
 -keep class com.baseflow.permissionhandler.** { *; }
+
+# Offline voice recording and audio playback plugins
+-keep class com.llfbandit.record.** { *; }
+-keep class xyz.luan.audioplayers.** { *; }

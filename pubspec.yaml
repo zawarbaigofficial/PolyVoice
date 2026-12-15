@@ -21,6 +21,10 @@ dependencies:
   permission_handler: ^11.4.0
   shared_preferences: ^2.5.2
   speech_to_text: ^7.4.0
+  archive: ^4.7.1
+  audioplayers: ^6.8.1
+  record: ^7.2.0
+  sherpa_onnx: 1.13.8
 
 dev_dependencies:
   flutter_test:

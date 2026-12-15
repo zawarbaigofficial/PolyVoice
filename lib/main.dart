@@ -35,7 +35,10 @@ class _PolyVoiceGlassAppState extends State<PolyVoiceGlassApp> {
     super.initState();
     _downloadService = ModelDownloadService();
     _onnxService = M2M100OnnxService();
-    _voiceService = VoiceIoService(translationEngine: _onnxService);
+    _voiceService = VoiceIoService(
+      translationEngine: _onnxService,
+      downloadService: _downloadService,
+    );
     unawaited(_bootstrap());
   }
 

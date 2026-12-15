@@ -64,13 +64,11 @@ flutter run -d <your-android-device-id>
 ---
 
 ### First-Time App Setup (After Installing)
-1. **Download the Offline Language Pack:**
+1. **Download the Offline Pack:**
    - Open **PolyVoice Glass**, tap **Setup** (top-right cloud icon or banner), and tap **Download Offline Pack**.
-   - Keep internet on once to download the quantized translation files (~350–450 MB total) into the app's private storage folder. Afterward, translation works **100% offline**.
-2. **Optional — Enable Spoken Voices (TTS) & Voice Input (STT) on Your Device:**
-   - **Android:** Open phone **Settings → System → Languages & input → Text-to-speech output → Preferred engine (Speech Services by Google) → Install voice data** and download **English**, **Urdu**, **Uzbek**, and **Russian** if available.
-   - **Windows:** Open **Settings → Time & language → Speech** and add speech/voice packs for the languages you use.
-   - If a device lacks voice input or speaker support for a language (common for Uzbek or Urdu on desktop), PolyVoice Glass will automatically keep **keyboard typing** and **written translation** working without errors.
+   - Keep internet on once to download the translation model and the offline voice models (~900 MB total) into the app's private storage folder. Afterward, translation, voice input, and spoken playback work **100% offline** for **English, Urdu, Uzbek, and Russian**.
+   - Voice input uses Whisper base INT8. Spoken playback uses Piper VITS voices (English, Urdu, Russian, and Uzbek).
+   - The app keeps system speech input/output as a fallback if the offline voice pack is not downloaded yet.
 
 ---
 
@@ -81,10 +79,11 @@ If an AI coding agent or CI runner is modifying, validating, or building this pr
 ### 1. Repository Map
 - `lib/main.dart`: App entry point, `SharedPreferences` language persistence, auto-loading existing offline models on startup.
 - `lib/models/translation_models.dart`: `AppLanguage` (`en`, `ur`, `uz`, `ru`, RTL flag for Urdu), `ConversationTurnState`, `VoiceInputMode`, `ModelArtifactSpec`, `DownloadProgressSnapshot`.
-- `lib/services/model_download_service.dart`: Resumable HTTP downloader saving models to `getApplicationSupportDirectory()/polyvoice_models/` with SHA-256 verification and automatic retry on mismatch/corruption.
+- `lib/services/model_download_service.dart`: Resumable HTTP downloader saving translation and offline voice models to `getApplicationSupportDirectory()/polyvoice_models/` with pinned SHA-256 verification, `.tar.bz2` extraction for Piper voices, and automatic retry on mismatch/corruption.
 - `lib/services/sentencepiece_ffi.dart`: `dart:ffi` wrapper for `libsentencepiece_bridge.so` (Android) / `sentencepiece_bridge.dll` (Windows) plus Fairseq/M2M100 token ID mapping (`vocab.json` + deterministic Fairseq offset fallback).
 - `lib/services/m2m100_onnx_service.dart`: Long-lived worker `Isolate` running `flutter_onnxruntime` (`OrtSession`) encoder + autoregressive decoder loop.
-- `lib/services/voice_io_service.dart`: Turn-based controller (`idle -> listening -> translating -> speaking -> idle`) integrating `speech_to_text` and `flutter_tts`.
+- `lib/services/offline_voice_engine.dart`: Offline speech-to-text (Whisper base INT8 via `sherpa_onnx`) and offline text-to-speech (Piper VITS via `sherpa_onnx`), including runtime metadata/token preparation for the Uzbek Piper voice.
+- `lib/services/voice_io_service.dart`: Turn-based controller (`idle -> listening -> translating -> speaking -> idle`) recording 16 kHz PCM with `record`, transcribing offline, and playing generated WAV audio with `audioplayers`; keeps `speech_to_text` / `flutter_tts` fallback.
 - `native/sentencepiece_bridge/`: C++17 wrapper (`sentencepiece_bridge.h`, `sentencepiece_bridge.cpp`, `CMakeLists.txt`) fetching `google/sentencepiece` `v0.2.0` via CMake `FetchContent`.
 - `android/`: Gradle Kotlin DSL (`android/app/build.gradle.kts`) wired to `native/sentencepiece_bridge/CMakeLists.txt` via `externalNativeBuild`, ProGuard rules (`android/app/proguard-rules.pro`), and `AndroidManifest.xml`.
 - `windows/`: Win32 Flutter runner (`windows/CMakeLists.txt`) compiling and installing `sentencepiece_bridge.dll` beside `polyvoice_glass.exe`.
@@ -96,7 +95,8 @@ If an AI coding agent or CI runner is modifying, validating, or building this pr
 4. **Android Native Build (`jniLibs` vs `externalNativeBuild`):** `android/app/build.gradle.kts` already builds `sentencepiece_bridge` automatically via `externalNativeBuild`. Do NOT also place prebuilt `.so` files in `android/app/src/main/jniLibs/` unless you remove `externalNativeBuild` from `build.gradle.kts`, otherwise Gradle will fail with duplicate native library packaging errors.
 5. **Android Release Shrinking & Queries:** Keep `-keep class ai.onnxruntime.** { *; }` in `android/app/proguard-rules.pro` and keep `<queries>` for `TTS_SERVICE` and `RecognitionService` in `AndroidManifest.xml` (required on Android 11+ / API 30+).
 6. **CMake Internet Access on First Native Build:** `native/sentencepiece_bridge/CMakeLists.txt` downloads `google/sentencepiece` `v0.2.0` via `FetchContent` during the first CMake configure step. Ensure outbound GitHub access is available (or pre-populate `FETCHCONTENT_SOURCE_DIR_SENTENCEPIECE`).
-7. **Echo Prevention:** `VoiceIoService` must always stop `speech_to_text` before `flutter_tts.speak(...)` and wait for completion before transitioning back to `idle` or `listening`.
+7. **Echo Prevention:** `VoiceIoService` must always stop the microphone (`record` / `speech_to_text`) before starting TTS generation/playback (`sherpa_onnx` / `flutter_tts`) and wait for playback completion before transitioning back to `idle` or `listening`.
+8. **Voice Model Files:** Do not bundle `.onnx` voice weights in assets. `OfflineVoiceEngine.voiceModelsAvailable()` expects `voice/whisper/` and `voice/tts/{en,ur,ru,uz}/` under the downloaded model directory. Uzbek uses the raw Piper model plus JSON config; the engine creates `uz_UZ-cv30fd02-sherpa.onnx` and `uz_tokens.txt` on first use.
 
 ### 3. Agent Verification Sequence
 After making code changes, an agent with Flutter SDK installed should run:
@@ -126,11 +126,22 @@ You can point the downloader to your own Hugging Face repo or GitHub Release in 
 3. Change the URL at runtime inside **Setup → Model & Engine Status (Advanced)**.
 
 The downloader validates integrity automatically using:
-- Any non-empty `expectedSha256` set in `ModelArtifactSpec`, OR
+- The pinned `expectedSha256` (real file SHA-256 / Git LFS OID) on every `ModelArtifactSpec`, OR
 - An optional `checksums.json` manifest hosted at `<baseUrl>/checksums.json` (`{"encoder_model_quantized.onnx": "<64-hex>", ...}`), OR
-- Hugging Face Git-LFS `x-linked-etag` SHA-256 response headers.
+- Hugging Face Git-LFS `x-linked-etag` SHA-256 response headers (never the plain CDN `etag`, which can be a Xet hash).
+
+Offline voice model sources:
+- Speech-to-text: `https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base` (`base-encoder.int8.onnx`, `base-decoder.int8.onnx`, `base-tokens.txt`).
+- English/Urdu/Russian TTS: `vits-piper-*-int8.tar.bz2` archives from the `k2-fsa/sherpa-onnx` `tts-models` GitHub release; extracted after checksum verification.
+- Uzbek TTS: `uz_UZ-cv30fd02-medium.onnx` and its JSON config from `https://huggingface.co/rhasspy/piper-voices`.
 
 Corrupted `.part` downloads that fail SHA-256 checks are automatically deleted and retried.
+
+### Offline Voice & Memory Notes
+- Voice input uses 16 kHz mono PCM16 recording. Recording auto-stops after about 1.6 seconds of silence once speech starts, and after 45 seconds maximum.
+- `AppLanguage.code` (`en`, `ur`, `uz`, `ru`) is passed to Whisper as the language hint.
+- Only one TTS model is kept in memory at a time. Switching target language frees the old TTS engine first.
+- On low-RAM Android devices, the combined M2M100 + Whisper models need enough free memory; close other apps if loading fails.
 
 ### Standalone Native Bridge Scripts (Optional)
 If you want to compile the C++ SentencePiece bridge outside Gradle or Flutter's Windows build:

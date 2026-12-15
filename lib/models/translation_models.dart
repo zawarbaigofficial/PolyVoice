@@ -213,6 +213,9 @@ class ModelArtifactSpec {
     required this.minExpectedBytes,
     this.expectedSha256 = '',
     this.requiredForInference = true,
+    this.absoluteUrl = '',
+    this.relativeDir = '',
+    this.isArchive = false,
   });
 
   final String id;
@@ -226,6 +229,17 @@ class ModelArtifactSpec {
   /// or Hugging Face `x-linked-etag` SHA-256 header if provided.
   final String expectedSha256;
   final bool requiredForInference;
+
+  /// Optional full download URL. When empty, the URL is built from the
+  /// configured model base URL plus [relativeUrlPath].
+  final String absoluteUrl;
+
+  /// Optional sub-folder under the model directory where this artifact lives.
+  final String relativeDir;
+
+  /// True when [fileName] is a `.tar.bz2` archive that is extracted and then
+  /// removed after verification.
+  final bool isArchive;
 }
 
 class DownloadProgressSnapshot {
