@@ -79,10 +79,25 @@ jobs:
         run: |
           mkdir -p ~/.gradle
           cat > ~/.gradle/init.gradle <<'EOF'
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+
           beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = uri(mirrorUrl) }
+              }
               settings.dependencyResolutionManagement.repositories {
-                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-                  mavenCentral()
+                  maven { url = uri(mirrorUrl) }
+              }
+          }
+
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url = uri(mirrorUrl) }
+                  }
+              }
+              repositories {
+                  maven { url = uri(mirrorUrl) }
               }
           }
           EOF
