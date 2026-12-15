@@ -28,11 +28,7 @@ FetchContent_Declare(
   GIT_SHALLOW TRUE
 )
 
-# Skip sentencepiece's own install() rules so `cmake --install` / INSTALL.vcxproj
-# never attempts to write into Program Files or pollute the app bundle.
-set(CMAKE_SKIP_INSTALL_RULES TRUE)
 FetchContent_MakeAvailable(sentencepiece)
-set(CMAKE_SKIP_INSTALL_RULES FALSE)
 
 add_library(sentencepiece_bridge SHARED
   sentencepiece_bridge.cpp
@@ -54,6 +50,8 @@ if(MSVC)
 else()
   target_compile_options(sentencepiece_bridge PRIVATE -O3 -fvisibility=hidden)
   if(ANDROID)
+    # protobuf-lite logs through liblog on Android.
+    target_link_libraries(sentencepiece_bridge PRIVATE log)
     # Required for 16 KB page size compatibility on Android 15+
     target_link_options(sentencepiece_bridge PRIVATE "-Wl,-z,max-page-size=16384")
   endif()
