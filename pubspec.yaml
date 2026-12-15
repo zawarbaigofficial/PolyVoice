@@ -24,7 +24,7 @@ dependencies:
   archive: ^4.7.1
   audioplayers: ^6.8.1
   record: ^7.2.0
-  sherpa_onnx: 1.13.8
+  sherpa_onnx: 1.13.4
 
 dev_dependencies:
   flutter_test:

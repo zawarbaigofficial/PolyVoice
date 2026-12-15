@@ -4,6 +4,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Align the ONNX Runtime used by flutter_onnxruntime with the 1.27.0 library
+// bundled in sherpa_onnx 1.13.4 so Android links one compatible runtime.
+configurations.all {
+    resolutionStrategy.force("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
+}
+
 android {
     namespace = "com.polyvoice.glass"
     compileSdk = flutter.compileSdkVersion
@@ -56,6 +62,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            pickFirsts += listOf("**/libonnxruntime.so")
         }
     }
 }

@@ -81,7 +81,7 @@ class OfflineVoiceEngine {
 
   Future<void> ensureBindings() async {
     if (_bindingsReady) return;
-    await sherpa.initBindingsAsync();
+    sherpa.initBindings();
     _bindingsReady = true;
   }
 
