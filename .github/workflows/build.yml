@@ -96,9 +96,6 @@ jobs:
                       maven { url = uri(mirrorUrl) }
                   }
               }
-              repositories {
-                  maven { url = uri(mirrorUrl) }
-              }
           }
           EOF
 
