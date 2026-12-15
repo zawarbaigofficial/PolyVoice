@@ -84,6 +84,7 @@ jobs:
           beforeSettings { settings ->
               settings.pluginManagement.repositories {
                   maven { url = uri(mirrorUrl) }
+                  gradlePluginPortal()
               }
               settings.dependencyResolutionManagement.repositories {
                   maven { url = uri(mirrorUrl) }
